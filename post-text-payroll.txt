@@ -1,0 +1,32 @@
+Half of small-business owners spend 3+ hours on payroll every pay period. 63% still get it wrong.
+
+That's from a 2026 survey of 525 small and mid-sized business owners (OnTheClock, August 2026): 63% have made a payroll mistake, and paying the wrong amount is the most common one. Half of them spend 3+ hours on every pay period — by hand, on a spreadsheet, one timesheet at a time.
+
+And it's not just small shops. EY's 2022 survey of mid-to-large employers found 1 in 5 payrolls contains errors, costing $291 on average to fix (their 2026 update puts it at $339). Every error lands on a real person's pay.
+
+So I built this: the AI Payroll & Timesheet Checker.
+
+The manager posts the week's timesheets. The workflow:
+1. Parses every timesheet — staff, clock-in/out, hourly rate
+2. Computes hours and gross pay — overtime over 40 hours at 1.5x
+3. Flags the problems deterministically: missing punches, rest under 11 hours between shifts, and rate mismatches
+4. AI turns each flag into a plain question for the manager — it never guesses missing hours
+5. AI writes a short manager pay briefing
+6. Output: a payroll summary document — gross pay per person, overtime, flags, total payroll
+
+Nobody is messaged. No money moves. The manager approves the document first.
+
+I tested it live on a demo cafe — Spice House Cafe, week of 23–27 Nov, 6 staff:
+→ Clean week: $2,760 for 240 hours, zero flags
+→ Bilal worked 52 hours: 12 hours overtime at 1.5x, gross $696 — flagged for approval
+→ Sara's Wednesday clock-out was missing: her Wednesday hours were excluded from pay, not guessed — flagged for the manager to confirm
+→ Usman was submitted at the old $11 rate instead of the current $12: $30 underpaid on 30 hours — flagged
+→ Ayesha worked 6 days straight with only 9 hours rest between a 10pm close and a 7am open — under the 11-hour minimum, flagged
+
+Every flag above came from a live test on the real workflow — not a mockup.
+
+Payroll is the one job every small business does every single week, by hand. And every error is someone's paycheque.
+
+Want the workflow? DM me "PAYROLL" and I'll send it over.
+
+Demo timesheets, demo rates in USD. Built with n8n + Groq.

@@ -1,0 +1,400 @@
+{
+ "active": false,
+ "connections": {
+  "Submit Timesheets": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Parse Timesheets",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Parse Timesheets": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Compute Hours & Pay",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Compute Hours & Pay": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Flag Anomalies",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Flag Anomalies": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Flags?",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Flags?": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Review Anomalies",
+      "type": "main"
+     }
+    ],
+    [
+     {
+      "index": 0,
+      "node": "Clean Review",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Review Anomalies": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Parse Review",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Parse Review": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Merge",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Clean Review": {
+   "main": [
+    [
+     {
+      "index": 1,
+      "node": "Merge",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Merge": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Manager Briefing",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Manager Briefing": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Build Payroll Summary",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Build Payroll Summary": {
+   "main": [
+    [
+     {
+      "index": 0,
+      "node": "Respond \u2014 Payroll Document",
+      "type": "main"
+     }
+    ]
+   ]
+  },
+  "Groq Chat Model": {
+   "ai_languageModel": [
+    [
+     {
+      "index": 0,
+      "node": "Review Anomalies",
+      "type": "ai_languageModel"
+     },
+     {
+      "index": 0,
+      "node": "Manager Briefing",
+      "type": "ai_languageModel"
+     }
+    ]
+   ]
+  }
+ },
+ "name": "AI Payroll & Timesheet Checker",
+ "nodes": [
+  {
+   "id": "21ec73fd-aeaa-41e7-b06e-c45ee16bf8cc",
+   "name": "README Note",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "color": 4,
+    "content": "## AI Payroll & Timesheet Checker (demo cafe, Peshawar)\nA manager POSTs the week's timesheets (staff, clock-in/out, hourly rate). The workflow parses the sheets, computes hours + gross pay (overtime over 40h at 1.5x), flags missing punches, rest breaches under 11h and rate mismatches deterministically, AI turns the flags into questions for the manager (never guesses missing hours), AI writes a short manager pay briefing, and the output is a payroll summary document (gross pay per person, overtime, flags, total payroll). Nobody is messaged and no money moves. Demo timesheets \u2014 Spice House Cafe, week Mon 23 \u2013 Fri 27 Nov 2026 (Sat 28 for the 6-day test). No email/sheet step (no Google APIs on this VM).",
+    "height": 300,
+    "width": 460
+   }
+  },
+  {
+   "id": "929672cd-e98a-47e1-8d1a-84320c398370",
+   "name": "Submit Timesheets",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    320
+   ],
+   "notes": "POST the week's timesheets here (JSON): {business, weekLabel, staff: [{name, rate, submittedRate, shifts: [{day, in, out}]}]}. Missing clock-out = out: null (hours excluded, never guessed).",
+   "parameters": {
+    "httpMethod": "POST",
+    "options": {},
+    "path": "payroll",
+    "responseMode": "responseNode"
+   },
+   "webhookId": "287e5229-d4d2-4c35-af2c-a0b37e0194e5"
+  },
+  {
+   "id": "233fa926-88ce-40e1-b8a4-9e67e9389174",
+   "name": "Parse Timesheets",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    260,
+    320
+   ],
+   "parameters": {
+    "jsCode": "const body = $json.body || $json;\nconst business = body.business || 'Business';\nconst weekLabel = body.weekLabel || '';\nconst staffIn = Array.isArray(body.staff) ? body.staff : [];\nconst DAY_ORDER = {Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6};\nfunction parseTime(t) {\n  if (typeof t !== 'string') return null;\n  const m = t.match(/^(\\d{1,2}):(\\d{2})$/);\n  if (!m) return null;\n  const mins = (+m[1]) * 60 + (+m[2]);\n  if (mins < 0 || mins >= 1440) return null;\n  return mins;\n}\nconst staff = [];\nlet droppedShifts = 0;\nfor (const s of staffIn) {\n  const rate = Number(s.rate);\n  if (!s.name || !isFinite(rate) || rate <= 0) continue;\n  const submittedRate = (s.submittedRate === undefined || s.submittedRate === null) ? rate : Number(s.submittedRate);\n  const shifts = [];\n  for (const sh of (Array.isArray(s.shifts) ? s.shifts : [])) {\n    if (!sh.day || !(sh.day in DAY_ORDER)) { droppedShifts++; continue; }\n    const inMin = parseTime(sh.in);\n    if (inMin === null) { droppedShifts++; continue; }\n    const outMin = (sh.out === null || sh.out === undefined) ? null : parseTime(sh.out);\n    if (sh.out !== null && sh.out !== undefined && outMin === null) { droppedShifts++; continue; }\n    shifts.push({day: sh.day, dayOrder: DAY_ORDER[sh.day], in: sh.in, inMin, out: (sh.out || null), outMin});\n  }\n  staff.push({name: String(s.name), rate, submittedRate: isFinite(submittedRate) ? submittedRate : rate, shifts});\n}\nif (!staff.length) throw new Error('No valid staff after parsing');\nreturn [{json: {business, weekLabel, staff, staffCount: staff.length, droppedShifts}}];"
+   }
+  },
+  {
+   "id": "1edec2c5-7c5a-456e-b4c2-91ef121cd64c",
+   "name": "Compute Hours & Pay",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    520,
+    320
+   ],
+   "parameters": {
+    "jsCode": "const d = $json;\nfunction round2(x) { return Math.round(x * 100) / 100; }\nconst staff = d.staff.map(s => {\n  const days = [];\n  let totalHours = 0;\n  const missingPunchDays = [];\n  for (const sh of s.shifts) {\n    if (sh.outMin === null) { missingPunchDays.push(sh.day); days.push({day: sh.day, in: sh.in, out: null, hours: 0, missing: true}); continue; }\n    if (sh.outMin <= sh.inMin) { missingPunchDays.push(sh.day); days.push({day: sh.day, in: sh.in, out: sh.out, hours: 0, missing: true, invalid: true}); continue; }\n    const hours = round2((sh.outMin - sh.inMin) / 60);\n    totalHours = round2(totalHours + hours);\n    days.push({day: sh.day, in: sh.in, out: sh.out, hours, missing: false});\n  }\n  const regularHours = Math.min(totalHours, 40);\n  const overtimeHours = round2(Math.max(0, totalHours - 40));\n  const gross = round2(regularHours * s.rate + overtimeHours * s.rate * 1.5);\n  const paidAtSubmitted = round2(regularHours * s.submittedRate + overtimeHours * s.submittedRate * 1.5);\n  return Object.assign({}, s, {days, totalHours, regularHours, overtimeHours, gross, paidAtSubmitted, underpaid: round2(gross - paidAtSubmitted), missingPunchDays});\n});\nreturn [{json: Object.assign({}, d, {staff})}];"
+   }
+  },
+  {
+   "id": "1c5daf1e-54f9-455a-a453-03da3c3a30df",
+   "name": "Flag Anomalies",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    780,
+    320
+   ],
+   "parameters": {
+    "jsCode": "const d = $json;\nfunction fmtDur(mins) { const h = Math.floor(mins / 60), m = Math.round(mins % 60); return h + 'h ' + String(m).padStart(2, '0') + 'm'; }\nconst flags = [];\nlet totalPayroll = 0, totalHours = 0, totalOvertimeHours = 0;\nfor (const s of d.staff) {\n  totalPayroll = Math.round((totalPayroll + s.gross) * 100) / 100;\n  totalHours = Math.round((totalHours + s.totalHours) * 100) / 100;\n  totalOvertimeHours = Math.round((totalOvertimeHours + s.overtimeHours) * 100) / 100;\n  for (const day of s.missingPunchDays) {\n    flags.push({staff: s.name, type: 'MISSING_PUNCH', day, detail: s.name + ' has no clock-out on ' + day + ' \u2014 those hours are EXCLUDED from pay, not guessed. Ask the manager to confirm the hours before paying.'});\n  }\n  if (s.overtimeHours > 0) {\n    flags.push({staff: s.name, type: 'OVERTIME', hours: s.overtimeHours, detail: s.name + ' worked ' + s.totalHours + 'h this week \u2014 ' + s.overtimeHours + 'h overtime at 1.5x ($' + (s.rate * 1.5).toFixed(2) + '/h). Overtime pay: $' + (s.overtimeHours * s.rate * 1.5).toFixed(2) + '.'});\n  }\n  if (s.submittedRate !== s.rate) {\n    const diff = s.underpaid;\n    flags.push({staff: s.name, type: 'RATE_MISMATCH', submittedRate: s.submittedRate, currentRate: s.rate, hours: s.totalHours, amount: Math.abs(diff), detail: s.name + ' was submitted at $' + s.submittedRate.toFixed(2) + '/h but the current rate is $' + s.rate.toFixed(2) + '/h \u2014 ' + (diff > 0 ? 'underpaid by $' + diff.toFixed(2) : 'overpaid by $' + Math.abs(diff).toFixed(2)) + ' on ' + s.totalHours + 'h.'});\n  }\n  const sorted = s.shifts.slice().sort((a, b) => (a.dayOrder - b.dayOrder) || (a.inMin - b.inMin));\n  let maxConsec = 1, run = 1;\n  for (let i = 1; i < sorted.length; i++) {\n    if (sorted[i].dayOrder === sorted[i - 1].dayOrder + 1) { run++; maxConsec = Math.max(maxConsec, run); } else { run = 1; }\n  }\n  s.consecutiveDays = maxConsec;\n  for (let i = 1; i < sorted.length; i++) {\n    const prev = sorted[i - 1], cur = sorted[i];\n    if (prev.outMin === null || cur.inMin === null) continue;\n    const rest = (cur.dayOrder * 1440 + cur.inMin) - (prev.dayOrder * 1440 + prev.outMin);\n    if (rest < 660) {\n      flags.push({staff: s.name, type: 'REST_BREACH', restMinutes: rest, consecutiveDays: maxConsec, detail: s.name + ' had only ' + fmtDur(rest) + ' rest between the ' + prev.day + ' shift (ended ' + prev.out + ') and the ' + cur.day + ' shift (started ' + cur.in + ') \u2014 under the 11h minimum. ' + s.name + ' worked ' + maxConsec + ' days in a row this week.'});\n    }\n  }\n}\nconst hasFlags = flags.length > 0;\nreturn [{json: Object.assign({}, d, {flags, flagCount: flags.length, hasFlags, totalPayroll, totalHours, totalOvertimeHours})}];"
+   }
+  },
+  {
+   "id": "fec47dc3-1f8e-488b-ac4e-6d4e16473b3a",
+   "name": "Flags?",
+   "type": "n8n-nodes-base.if",
+   "typeVersion": 2.2,
+   "position": [
+    1040,
+    320
+   ],
+   "parameters": {
+    "conditions": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "loose",
+      "version": 2
+     },
+     "conditions": [
+      {
+       "id": "910348f3-c7e2-448b-8620-e160a38fdfe3",
+       "leftValue": "={{ $json.hasFlags }}",
+       "rightValue": true,
+       "operator": {
+        "type": "boolean",
+        "operation": "equals"
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "looseTypeValidation": false,
+    "options": {}
+   }
+  },
+  {
+   "id": "0aaf14b4-8b2a-4633-b6e8-b79fd38b4bda",
+   "name": "Review Anomalies",
+   "type": "@n8n/n8n-nodes-langchain.agent",
+   "typeVersion": 3.1,
+   "position": [
+    1300,
+    160
+   ],
+   "parameters": {
+    "promptType": "define",
+    "text": "={{ '<context>You are a payroll assistant for a small cafe. A deterministic checker has already computed hours and pay \u2014 your job is only to turn its flags into plain questions for the manager.</context>' + '<task>Return ONE JSON object.</task>' + '<input>Business: ' + $json.business + '. Week: ' + $json.weekLabel + '. Total payroll: $' + $json.totalPayroll + '. Flags: ' + JSON.stringify($json.flags) + '.</input>' + '<format>Return ONLY this JSON, no other text: {\"queries\": [\"...\"]}. One short question per flag, in plain English, addressed to the manager.</format>' + '<rules>Ask one question per flag. Never guess missing hours \u2014 ask the manager to confirm them. Never invent a rate, hour or amount \u2014 use only the numbers in the flags. Never say the payroll is clean when flags exist.</rules>' }}",
+    "options": {
+     "systemMessage": "You are a payroll assistant for a small cafe. Return ONLY the JSON object in the requested format \u2014 no other text, no markdown."
+    }
+   }
+  },
+  {
+   "id": "ed009d36-40aa-4b4b-a22f-4aee6133c252",
+   "name": "Parse Review",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1560,
+    160
+   ],
+   "parameters": {
+    "jsCode": "// The AI Agent outputs {output: '<json>'} only \u2014 recover the queries via paired item.\nconst base = $('Flag Anomalies').first().json;\nconst raw = $json.output;\nlet rec = null, text = '';\nif (raw && typeof raw === 'object') { rec = raw; text = JSON.stringify(raw); }\nelse if (typeof raw === 'string') {\n  text = raw.trim().replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '').trim();\n  try { rec = JSON.parse(text); }\n  catch (e) {\n    const m = text.match(/\\{[\\s\\S]*\\}/);\n    if (m) { try { rec = JSON.parse(m[0]); } catch (e2) { rec = null; } }\n  }\n}\nlet queries = (rec && Array.isArray(rec.queries)) ? rec.queries.map(String) : [];\nif (!queries.length) {\n  // Deterministic fallback: one question per flag, from the computed data only.\n  queries = base.flags.map(f => {\n    if (f.type === 'MISSING_PUNCH') return 'Please confirm ' + f.staff + '\\'s hours for ' + f.day + ' \u2014 the clock-out is missing and those hours are excluded from pay until confirmed.';\n    if (f.type === 'OVERTIME') return 'Confirm ' + f.staff + '\\'s ' + f.hours + 'h overtime is approved before paying it at 1.5x.';\n    if (f.type === 'RATE_MISMATCH') return 'Confirm ' + f.staff + '\\'s rate \u2014 submitted $' + f.submittedRate + '/h, current rate $' + f.currentRate + '/h. Pay at the current rate?';\n    if (f.type === 'REST_BREACH') return 'Check ' + f.staff + '\\'s short rest (' + f.restMinutes + ' minutes) \u2014 is the next shift start correct, or should it move?';\n    return 'Please review the flag for ' + f.staff + '.';\n  });\n}\nreturn {json: Object.assign({}, base, {queries, aiRawReview: text})};",
+    "mode": "runOnceForEachItem"
+   }
+  },
+  {
+   "id": "cedc5421-6862-4ceb-a3d0-924d6600f9f6",
+   "name": "Clean Review",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1300,
+    480
+   ],
+   "parameters": {
+    "jsCode": "return {json: Object.assign({}, $json, {queries: [], reviewNote: 'No anomalies \u2014 every punch is present, no overtime, no rate mismatches, no short rests.'})};",
+    "mode": "runOnceForEachItem"
+   }
+  },
+  {
+   "id": "e0c00c69-2c50-48fc-8054-19d9fb4a2a70",
+   "name": "Merge",
+   "type": "n8n-nodes-base.merge",
+   "typeVersion": 3,
+   "position": [
+    1820,
+    320
+   ],
+   "parameters": {
+    "mode": "append",
+    "numberInputs": 2,
+    "options": {}
+   }
+  },
+  {
+   "id": "84503824-8105-4eaf-a339-754be09ef01d",
+   "name": "Manager Briefing",
+   "type": "@n8n/n8n-nodes-langchain.agent",
+   "typeVersion": 3.1,
+   "position": [
+    2080,
+    320
+   ],
+   "parameters": {
+    "promptType": "define",
+    "text": "={{ '<context>You are a payroll assistant writing a short pay briefing for a small cafe manager.</context>' + '<task>Write a 4-6 line briefing as plain text (no JSON, no markdown headers).</task>' + '<input>Business: ' + $json.business + '. Week: ' + $json.weekLabel + '. Staff: ' + $json.staff.map(s => s.name + ' ' + s.totalHours + 'h, gross $' + s.gross.toFixed(2) + (s.overtimeHours > 0 ? ' (' + s.overtimeHours + 'h OT)' : '')).join('; ') + '. Total payroll: $' + $json.totalPayroll + ' for ' + $json.totalHours + 'h. Flags: ' + $json.flagCount + ' (' + $json.flags.map(f => f.type + ' ' + f.staff).join(', ') + '). Questions for the manager: ' + ($json.queries.length ? $json.queries.join(' ') : 'None \u2014 payroll is clean.') + '.</input>' + '<format>Plain text, 4-6 short lines. First line: the total payroll and week. Then one line per flag, if any. Then the questions to resolve before paying. End with what to do next.</format>' + '<rules>Use only the numbers given. Never invent a staff member, hour or amount. If a punch is missing, say the hours are excluded until confirmed \u2014 never guess them.</rules>' }}",
+    "options": {
+     "systemMessage": "You are a payroll assistant. Write a short plain-text manager briefing \u2014 no JSON, no markdown headers."
+    }
+   }
+  },
+  {
+   "id": "c6dc697e-7852-4f7d-993c-b9248cbf8dca",
+   "name": "Groq Chat Model",
+   "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+   "typeVersion": 1,
+   "position": [
+    2340,
+    160
+   ],
+   "parameters": {
+    "model": "openai/gpt-oss-120b",
+    "options": {
+     "temperature": 0.3,
+     "maxTokensToSample": 8000
+    }
+   },
+   "credentials": {
+    "groqApi": {
+     "id": "7JX1ltl0qs1xrSEY",
+     "name": "Groq account"
+    }
+   }
+  },
+  {
+   "id": "8dcf5fc3-3416-42ed-b181-331a8fea6a33",
+   "name": "Build Payroll Summary",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2340,
+    320
+   ],
+   "parameters": {
+    "jsCode": "// Summary data comes from the Merge node (Parse Review or Clean Review branch).\nconst d = $('Merge').first().json;\nconst briefing = ($('Manager Briefing').first().json.output || '').toString();\nfunction money(n) { return '$' + Number(n).toFixed(2); }\nconst rows = d.staff.map(s => {\n  const fl = d.flags.filter(f => f.staff === s.name).map(f => f.type).join(', ');\n  return '<tr><td>' + s.name + '</td><td>' + money(s.rate) + '/h</td><td>' + s.totalHours + '</td><td>' + s.regularHours + '</td><td>' + s.overtimeHours + '</td><td>' + money(s.gross) + '</td><td>' + (fl || '\u2014') + '</td></tr>';\n}).join('');\nconst flagRows = d.flags.length ? d.flags.map(f => '<li><b>' + f.type + ' \u2014 ' + f.staff + ':</b> ' + f.detail + '</li>').join('') : '<li>No flags \u2014 payroll is clean.</li>';\nconst queryRows = d.queries.length ? d.queries.map(q => '<li>' + q + '</li>').join('') : '<li>None \u2014 nothing to resolve before paying.</li>';\nconst missNote = d.flags.some(f => f.type === 'MISSING_PUNCH') ? '<p><b>Missing hours are excluded from pay, never guessed.</b> Confirm them with the manager first.</p>' : '';\nconst html = '<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Payroll Summary</title><style>body{font-family:Arial,sans-serif;margin:32px;color:#222}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:8px;text-align:left}th{background:#f2f2f2}</style></head><body><h1>Payroll Summary \u2014 ' + d.business + '</h1><p>Week: ' + d.weekLabel + ' \u00b7 ' + d.staffCount + ' staff \u00b7 Total hours ' + d.totalHours + ' (overtime ' + d.totalOvertimeHours + 'h) \u00b7 <b>Total payroll ' + money(d.totalPayroll) + '</b> \u00b7 Flags: ' + d.flagCount + '</p><table><tr><th>Staff</th><th>Rate</th><th>Total h</th><th>Regular h</th><th>OT h</th><th>Gross pay</th><th>Flags</th></tr>' + rows + '</table><h2>Flags</h2><ul>' + flagRows + '</ul><h2>Questions for the manager</h2><ul>' + queryRows + '</ul><h2>Manager briefing</h2><p>' + briefing.replace(/\\n/g, '<br>') + '</p>' + missNote + '<p>Demo timesheets. Overtime is paid at 1.5x over 40h/week. No money moves and nobody is messaged \u2014 this is a summary document for the manager to approve.</p></body></html>';\nreturn [{json: {html, business: d.business, weekLabel: d.weekLabel, staffCount: d.staffCount, staff: d.staff, totalPayroll: d.totalPayroll, totalHours: d.totalHours, totalOvertimeHours: d.totalOvertimeHours, flags: d.flags, flagCount: d.flagCount, queries: d.queries, briefing}}];"
+   }
+  },
+  {
+   "id": "426ff5f0-e7a2-4dde-8621-730052937e8e",
+   "name": "Respond \u2014 Payroll Document",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.1,
+   "position": [
+    2600,
+    320
+   ],
+   "parameters": {
+    "respondWith": "text",
+    "responseBody": "={{ JSON.stringify($json) }}",
+    "options": {
+     "responseHeaders": {
+      "entries": [
+       {
+        "name": "Content-Type",
+        "value": "application/json; charset=utf-8"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "pinData": {},
+ "settings": {
+  "executionOrder": "v1"
+ }
+}
